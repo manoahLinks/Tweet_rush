@@ -1,4 +1,4 @@
-import { createWalletClient, http, type Hex } from "viem";
+import { createWalletClient, http, nonceManager, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { chain, RPC_URL } from "./chain";
 
@@ -22,7 +22,9 @@ function makeClient(account: ReturnType<typeof privateKeyToAccount>) {
 
 export function getBurner() {
   if (!burner) {
-    const account = privateKeyToAccount(loadKey());
+    // Track the nonce locally: the public RPC is load-balanced and a lagging node can report a stale
+    // transaction count right after a send, which would make the next transaction "nonce too low".
+    const account = privateKeyToAccount(loadKey(), { nonceManager });
     burner = { account, client: makeClient(account) };
   }
   return burner;

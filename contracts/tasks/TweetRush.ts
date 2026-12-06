@@ -6,8 +6,9 @@ import type { HardhatRuntimeEnvironment, TaskArguments } from "hardhat/types";
  * TweetRush CLI tasks
  *
  *   npx hardhat --network sepolia tweetrush:status
- *   npx hardhat --network sepolia tweetrush:build-day
- *   npx hardhat --network sepolia tweetrush:time-guess --word crane
+ *   npx hardhat --network sepolia tweetrush:start-day
+ *   npx hardhat --network sepolia tweetrush:start-classic
+ *   npx hardhat --network sepolia tweetrush:time-guess --word crane [--mode classic]
  *
  * All accept --address to target a specific deployment.
  */
@@ -38,45 +39,55 @@ async function getContract(hre: HardhatRuntimeEnvironment, args: TaskArguments) 
   return { address, contract };
 }
 
-task("tweetrush:status", "Shows today's TweetRush day and the caller's game")
+task("tweetrush:status", "Shows today's TweetRush day and the caller's games and points")
   .addOptionalParam("address", "TweetRush address (defaults to the deployment)")
   .setAction(async (args: TaskArguments, hre) => {
     const { address, contract } = await getContract(hre, args);
     const [signer] = await hre.ethers.getSigners();
     const day = await contract.currentDay();
-    const [started, ready, revealed, chunksBuilt] = await contract.getDay(day);
-    const [guessCount, finished, claimed, won] = await contract.getGame(day, signer.address);
-    console.log(`TweetRush ${address}  day ${day}`);
-    console.log(`  day:  started=${started} ready=${ready} revealed=${revealed} chunks=${chunksBuilt}/8`);
-    console.log(`  game: guesses=${guessCount} finished=${finished} claimed=${claimed} won=${won}`);
+    const [ready, revealed] = await contract.getDay(day);
+    const [guessCount, finished, claimed, won] = await contract.getDailyGame(day, signer.address);
+    const classicCount = await contract.classicCount(signer.address);
+    const s = await contract.getStats(signer.address);
+    console.log(`TweetRush ${address}  day ${day}  players ${await contract.playerCount()}`);
+    console.log(`  day:     ready=${ready} revealed=${revealed}`);
+    console.log(`  daily:   guesses=${guessCount} finished=${finished} claimed=${claimed} won=${won}`);
+    if (classicCount > 0n) {
+      const [cg, cf, cc, cw] = await contract.getClassicGame(signer.address, classicCount - 1n);
+      console.log(`  classic: game #${classicCount} guesses=${cg} finished=${cf} claimed=${cc} won=${cw}`);
+    } else console.log("  classic: no games yet");
+    console.log(
+      `  points:  daily=${s.dailyPoints} (${s.dailyWins}/${s.dailyPlayed} won)  classic=${s.classicPoints} (${s.classicWins}/${s.classicPlayed} won)`,
+    );
   });
 
-task("tweetrush:build-day", "Starts today's word and builds all chunks")
+task("tweetrush:start-day", "Draws today's daily word (one transaction)")
   .addOptionalParam("address", "TweetRush address (defaults to the deployment)")
   .setAction(async (args: TaskArguments, hre) => {
     const { address, contract } = await getContract(hre, args);
     const day = await contract.currentDay();
-    console.log(`TweetRush ${address}  day ${day}`);
+    const [ready] = await contract.getDay(day);
+    if (ready) return console.log(`TweetRush ${address}  day ${day} is already drawn`);
+    const t = Date.now();
+    const receipt = await (await contract.startDay({ gasLimit: 16_000_000 })).wait();
+    console.log(`TweetRush ${address}  day ${day} drawn  gas=${receipt!.gasUsed}  ${secs(Date.now() - t)}`);
+  });
 
-    let [started, ready, , chunksBuilt] = await contract.getDay(day);
-    const t0 = Date.now();
-    if (!started) {
-      const t = Date.now();
-      const receipt = await (await contract.startDay()).wait();
-      console.log(`  startDay      gas=${receipt!.gasUsed}  ${secs(Date.now() - t)}`);
-    }
-    while (!ready) {
-      const t = Date.now();
-      const receipt = await (await contract.buildChunk()).wait();
-      console.log(`  buildChunk ${chunksBuilt}  gas=${receipt!.gasUsed}  ${secs(Date.now() - t)}`);
-      [, ready, , chunksBuilt] = await contract.getDay(day);
-    }
-    console.log(`  day ready in ${secs(Date.now() - t0)}`);
+task("tweetrush:start-classic", "Draws a new classic word for the caller (one transaction)")
+  .addOptionalParam("address", "TweetRush address (defaults to the deployment)")
+  .setAction(async (args: TaskArguments, hre) => {
+    const { address, contract } = await getContract(hre, args);
+    const t = Date.now();
+    const receipt = await (await contract.startClassic({ gasLimit: 16_000_000 })).wait();
+    const [signer] = await hre.ethers.getSigners();
+    const n = await contract.classicCount(signer.address);
+    console.log(`TweetRush ${address}  classic game #${n} drawn  gas=${receipt!.gasUsed}  ${secs(Date.now() - t)}`);
   });
 
 task("tweetrush:time-guess", "Sends one encrypted guess and times every step until the colours are decrypted")
   .addOptionalParam("address", "TweetRush address (defaults to the deployment)")
   .addParam("word", "5-letter guess, lowercase")
+  .addOptionalParam("mode", "daily or classic", "daily")
   .setAction(async (args: TaskArguments, hre) => {
     const { ethers, fhevm } = hre;
     await fhevm.initializeCLIApi();
@@ -95,15 +106,25 @@ task("tweetrush:time-guess", "Sends one encrypted guess and times every step unt
     const enc = await fhevm.createEncryptedInput(address, signer.address).add32(packWord(word)).encrypt();
     mark("encrypt + input proof");
 
-    const tx = await contract.connect(signer).guess(enc.handles[0], enc.inputProof);
+    const classic = args.mode === "classic";
+    const tx = classic
+      ? await contract.connect(signer).guessClassic(enc.handles[0], enc.inputProof)
+      : await contract.connect(signer).guessDaily(enc.handles[0], enc.inputProof);
     mark("send transaction");
 
     const receipt = await tx.wait();
     mark("wait for block");
 
-    const day = await contract.currentDay();
-    const [guessCount] = await contract.getGame(day, signer.address);
-    const [, fbHandle] = await contract.getGuess(day, signer.address, Number(guessCount) - 1);
+    let fbHandle: string;
+    if (classic) {
+      const id = (await contract.classicCount(signer.address)) - 1n;
+      const [guessCount] = await contract.getClassicGame(signer.address, id);
+      [, fbHandle] = await contract.getClassicGuess(signer.address, id, Number(guessCount) - 1);
+    } else {
+      const day = await contract.currentDay();
+      const [guessCount] = await contract.getDailyGame(day, signer.address);
+      [, fbHandle] = await contract.getDailyGuess(day, signer.address, Number(guessCount) - 1);
+    }
 
     // The coprocessor computes asynchronously after the block; retry until the result can be decrypted.
     let fb: bigint | undefined;
