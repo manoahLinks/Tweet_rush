@@ -7,6 +7,7 @@ export interface BoardRow {
   pending?: boolean; // in flight: show the cipher scramble
   fresh?: boolean; // just revealed: play the flip
   invalid?: boolean; // shake
+  label?: string; // overrides the pending row's screen-reader text
 }
 
 const GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#$%&@";
@@ -34,7 +35,7 @@ function Row({ row, current }: { row?: BoardRow; current: boolean }) {
   const letters = (row?.word ?? "").padEnd(WORD_LENGTH).split("");
   if (row?.pending) {
     return (
-      <div className="row" aria-label={`${row.word}, encrypted, waiting for colours`}>
+      <div className="row" aria-label={row.label ?? `${row.word}, encrypted, waiting for colours`}>
         {letters.map((_, i) => (
           <CipherTile key={i} index={i} />
         ))}

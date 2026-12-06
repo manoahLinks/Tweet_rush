@@ -30,13 +30,13 @@ export function wallet(): ActiveWallet {
   return active;
 }
 
-function useQuick(): ActiveWallet {
+function activateQuick(): ActiveWallet {
   const { account, client } = getBurner();
   active = { mode: "quick", address: account.address, client, sdk: makeSdk(client) };
   return active;
 }
 
-function useMetaMask(address: Address): ActiveWallet {
+function activateMetaMask(address: Address): ActiveWallet {
   const ethereum = window.ethereum!;
   const client = createWalletClient({ account: address, chain, transport: custom(ethereum) });
   active = { mode: "metamask", address, client, sdk: makeSdk(client, ethereum) };
@@ -61,18 +61,18 @@ async function ensureSepolia(ethereum: EIP1193Provider) {
 /** Restores the wallet chosen on an earlier visit, without any popup. Returns null if the player must choose. */
 export async function restoreWallet(): Promise<ActiveWallet | null> {
   const mode = localStorage.getItem(MODE_KEY) as WalletMode | null;
-  if (mode === "quick") return useQuick();
+  if (mode === "quick") return activateQuick();
   if (mode === "metamask" && window.ethereum) {
     const probe = createWalletClient({ chain, transport: custom(window.ethereum) });
     const [address] = await probe.getAddresses(); // eth_accounts: no popup
-    if (address && (await probe.getChainId()) === chain.id) return useMetaMask(address);
+    if (address && (await probe.getChainId()) === chain.id) return activateMetaMask(address);
   }
   return null;
 }
 
 export function chooseQuickPlay(): ActiveWallet {
   localStorage.setItem(MODE_KEY, "quick");
-  return useQuick();
+  return activateQuick();
 }
 
 export async function connectMetaMask(): Promise<ActiveWallet> {
@@ -81,7 +81,7 @@ export async function connectMetaMask(): Promise<ActiveWallet> {
   const [address] = await probe.requestAddresses();
   await ensureSepolia(window.ethereum);
   localStorage.setItem(MODE_KEY, "metamask");
-  return useMetaMask(address);
+  return activateMetaMask(address);
 }
 
 /** Forget the choice and reload, so the player picks again. The game wallet's key is kept. */

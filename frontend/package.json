@@ -12,8 +12,10 @@
   },
   "dependencies": {
     "@zama-fhe/sdk": "^3.4.0",
+    "lucide-react": "^1.88.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7",
     "viem": "^2.58.10"
   },
   "devDependencies": {
