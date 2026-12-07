@@ -1,9 +1,12 @@
 import { ChevronLeft } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { useCountUp } from "../hooks/useCountUp";
 import type { Game } from "../hooks/useGame";
 import { explorerTx } from "../lib/chain";
-import { Board, type BoardRow } from "./Board";
+import { MAX_GUESSES } from "../lib/word";
+import { Board, REVEAL_MS, type BoardRow } from "./Board";
+import { Confetti } from "./Confetti";
 import { Keyboard } from "./Keyboard";
 
 export function PageHead({ back, title, sub, action }: { back?: string; title: string; sub?: string; action?: ReactNode }) {
@@ -57,11 +60,18 @@ export function GameScreen({
   }, [onKey]);
 
   const status = statusOverride ?? game?.status ?? "";
+  const loading = !rowsOverride && (!game || game.phase === "loading");
   const seconds = timer ?? (game?.timing ? game.elapsed : undefined);
 
   return (
     <div className="game">
-      <Board rows={rowsOverride ?? game?.displayRows ?? []} currentIndex={game?.played.length ?? 0} />
+      {game && !rowsOverride && game.phase !== "loading" && <ScoreHud game={game} />}
+      <Board
+        rows={rowsOverride ?? game?.displayRows ?? []}
+        currentIndex={game?.played.length ?? 0}
+        loading={loading}
+      />
+      {game && game.celebrate > 0 && <Confetti key={game.celebrate} />}
       <p className="status" role="status" aria-live="polite">
         {status}
         {seconds !== undefined && status && (
@@ -71,11 +81,6 @@ export function GameScreen({
           </>
         )}
       </p>
-      {!rowsOverride && typing && game.played.length > 0 && (
-        <p className="pending-points">
-          <strong>{game.pendingPoints}</strong> points this game, added to your total when it ends
-        </p>
-      )}
       {!rowsOverride && typing ? (
         <Keyboard letterMarks={game.letterMarks} onKey={game.onKey} disabled={game.phase !== "playing"} />
       ) : (
@@ -86,6 +91,54 @@ export function GameScreen({
           Last guess on Etherscan
         </a>
       )}
+    </div>
+  );
+}
+
+/**
+ * Guess count and this game's points. The score counts up once the new row has turned over, with a "+N"
+ * bubble for what the guess earned. Daily points are shown already doubled.
+ */
+function ScoreHud({ game }: { game: Game }) {
+  const target = game.result ? game.result.points.total : game.pendingPoints;
+  const shown = useCountUp(target, { delay: REVEAL_MS });
+  const [gain, setGain] = useState<{ n: number; key: number } | null>(null);
+  const last = useRef(target);
+
+  useEffect(() => {
+    const diff = target - last.current;
+    last.current = target;
+    if (diff <= 0) return;
+    const show = setTimeout(() => setGain({ n: diff, key: Date.now() }), REVEAL_MS);
+    const hide = setTimeout(() => setGain(null), REVEAL_MS + 1600);
+    return () => {
+      clearTimeout(show);
+      clearTimeout(hide);
+    };
+  }, [target]);
+
+  const guess = Math.min(game.played.length + (game.phase === "over" ? 0 : 1), MAX_GUESSES);
+  return (
+    <div className="hud" aria-live="off">
+      <div className="hud__cell">
+        <span className="hud__label">{game.phase === "over" ? "Guesses" : "Guess"}</span>
+        <span className="hud__value">
+          {game.phase === "over" ? game.played.length : guess}
+          <small>/{MAX_GUESSES}</small>
+        </span>
+      </div>
+      {game.mode === "daily" && <span className="hud__badge">2× points</span>}
+      <div className="hud__cell hud__cell--score" aria-label={`${target} points this game`}>
+        <span className="hud__label">{game.phase === "over" ? "Final score" : "Score"}</span>
+        <span className="hud__value hud__value--score" key={shown === target ? "done" : "counting"}>
+          {shown}
+        </span>
+        {gain && (
+          <span className="hud__gain" key={gain.key}>
+            +{gain.n}
+          </span>
+        )}
+      </div>
     </div>
   );
 }

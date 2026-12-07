@@ -88,14 +88,23 @@ export function LeaderboardPage() {
   };
 
   const ranked = (standings ?? []).filter((s) => played(s, tab) > 0).sort((a, b) => score(b, tab) - score(a, tab));
-  const who = (p: string) => {
+  const who = (p: string, detailText?: string) => {
     const mine = p.toLowerCase() === me;
-    const label = (mine ? myName : null) || names[p.toLowerCase()] || shortAddress(p);
+    const named = (mine ? myName : null) || names[p.toLowerCase()];
+    const label = named || shortAddress(p);
     return (
-      <>
-        {label}
-        {mine && <em className="you-tag">you</em>}
-      </>
+      <span className="who">
+        <span className="avatar" style={{ background: avatarColor(p) }} aria-hidden="true">
+          {(named || p.slice(2)).slice(0, 2).toUpperCase()}
+        </span>
+        <span className="who__text">
+          <span className="who__name">
+            {label}
+            {mine && <em className="you-tag">you</em>}
+          </span>
+          {detailText && <small>{detailText}</small>}
+        </span>
+      </span>
     );
   };
 
@@ -128,9 +137,10 @@ export function LeaderboardPage() {
             <ol className="leaderboard">
               {winners.map((w) => (
                 <li key={w.player} className={w.player.toLowerCase() === me ? "you" : ""}>
-                  <span>{who(w.player)}</span>
-                  <span>
-                    {w.guesses} {w.guesses === 1 ? "guess" : "guesses"}
+                  {who(w.player)}
+                  <span className="leaderboard__score">
+                    {w.guesses}
+                    <small>{w.guesses === 1 ? "guess" : "guesses"}</small>
                   </span>
                 </li>
               ))}
@@ -144,11 +154,11 @@ export function LeaderboardPage() {
           <ol className="leaderboard">
             {ranked.map((s) => (
               <li key={s.player} className={s.player.toLowerCase() === me ? "you" : ""}>
-                <span>
-                  {who(s.player)}
-                  <small>{detail(s, tab)}</small>
+                {who(s.player, detail(s, tab))}
+                <span className="leaderboard__score">
+                  {score(s, tab)}
+                  <small>pts</small>
                 </span>
-                <span>{score(s, tab)} pts</span>
               </li>
             ))}
           </ol>
@@ -184,4 +194,13 @@ export function LeaderboardPage() {
       </div>
     </>
   );
+}
+
+const AVATAR_COLORS = ["#2fa37a", "#c8794a", "#5b7fd1", "#b5578f", "#3d9bb0", "#8a6fd1", "#c4a23a"];
+
+/** A stable colour per address, so a player looks the same everywhere. */
+function avatarColor(address: string) {
+  let h = 0;
+  for (const c of address.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return AVATAR_COLORS[h % AVATAR_COLORS.length];
 }

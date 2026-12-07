@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { GameScreen, PageHead } from "../components/GameScreen";
-import { PointsLine } from "../components/PointsLine";
+import { ScoreTally } from "../components/ScoreTally";
 import { ResultDialog } from "../components/ResultDialog";
 import { WalletGate } from "../components/WalletGate";
 import { useCountdown } from "../hooks/useCountdown";
@@ -73,7 +73,7 @@ function DailyGame() {
     below = (
       <section className="panel">
         <h2>{game.result.won ? `Solved in ${game.result.guesses}` : "The word stays sealed until tomorrow"}</h2>
-        <PointsLine points={game.result.points} />
+        <ScoreTally points={game.result.points} guesses={game.result.guesses} />
         <p className="muted">Next daily word in {countdown}.</p>
         <div className="panel__actions">
           <Link className="btn btn--primary" to="/classic">

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BoardRow } from "../components/Board";
+import { REVEAL_MS, type BoardRow } from "../components/Board";
 import {
   encryptGuess,
   guessPoints,
@@ -16,6 +16,7 @@ import {
   type Points,
 } from "../lib/game";
 import { useSession } from "../lib/session";
+import { sound } from "../lib/sound";
 import type { WalletMode } from "../lib/wallet";
 // Word-list check is paused for now; restore isValidWord to the import when re-enabling it.
 import { MAX_GUESSES, WORD_LENGTH, /* isValidWord, */ isWin, type Mark } from "../lib/word";
@@ -72,6 +73,9 @@ export function useGame(ref: GameRef | null) {
   const [elapsed, setElapsed] = useState(0);
   /** Set when a game finishes while the player watches (not when opening an old one): pages open the result. */
   const [justFinished, setJustFinished] = useState(false);
+  /** Bumped when the player solves the word, after the winning row has turned over: pages fire confetti. */
+  const [celebrate, setCelebrate] = useState(0);
+  const [shake, setShake] = useState(false);
   const preEncrypted = useRef<{ word: string; promise: Promise<Encrypted> } | null>(null);
   const key = refKey(ref);
   const refRef = useRef(ref);
@@ -153,7 +157,12 @@ export function useGame(ref: GameRef | null) {
     const r = refRef.current;
     if (!r) return;
     const word = current;
-    if (word.length < WORD_LENGTH) return flash("Not enough letters");
+    if (word.length < WORD_LENGTH) {
+      sound.error();
+      setShake(true);
+      setTimeout(() => setShake(false), 400);
+      return flash("Not enough letters");
+    }
     // Word-list check paused: any 5 letters are sent to the contract for now. Re-enable later.
     // if (!isValidWord(word)) {
     //   setRows((rs) => [...rs.slice(0, played.length), { word, invalid: true }]);
@@ -181,10 +190,21 @@ export function useGame(ref: GameRef | null) {
       const soFar = [...played.map((p) => p.marks!), marks].reduce((sum, m) => sum + guessPoints(m), 0);
       const tally = `+${earned} ${earned === 1 ? "point" : "points"}, ${soFar} this game`;
       if (isWin(marks) || index + 1 >= MAX_GUESSES) {
-        setStatus(isWin(marks) ? `Solved. ${tally}` : `Out of guesses. ${tally}`);
-        setTimeout(() => void doSettle(r), 1200);
+        const won = isWin(marks);
+        setStatus(won ? `Solved. ${tally}` : `Out of guesses. ${tally}`);
+        // Let the row turn over (and bounce, on a win) before the fanfare, then record the result.
+        setTimeout(
+          () => {
+            if (won) {
+              sound.win();
+              setCelebrate((n) => n + 1);
+            } else sound.lose();
+          },
+          won ? REVEAL_MS + 450 : REVEAL_MS + 150,
+        );
+        setTimeout(() => void doSettle(r), REVEAL_MS + 2200);
       } else {
-        setStatus(tally);
+        setStatus("");
         setPhase("playing");
       }
     } catch (e) {
@@ -193,6 +213,7 @@ export function useGame(ref: GameRef | null) {
       setCurrent(word);
       setStatus("");
       setPhase("playing");
+      sound.error();
       flash(`Guess not sent: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`);
       void refresh();
     }
@@ -202,8 +223,14 @@ export function useGame(ref: GameRef | null) {
     (k: string) => {
       if (phase !== "playing") return;
       if (k === "Enter") return void submit();
-      if (k === "Backspace") return setCurrent((c) => c.slice(0, -1));
-      if (/^[a-z]$/i.test(k)) setCurrent((c) => (c.length < WORD_LENGTH ? c + k.toLowerCase() : c));
+      if (k === "Backspace") {
+        sound.key();
+        return setCurrent((c) => c.slice(0, -1));
+      }
+      if (/^[a-z]$/i.test(k)) {
+        sound.key();
+        setCurrent((c) => (c.length < WORD_LENGTH ? c + k.toLowerCase() : c));
+      }
     },
     [phase, submit],
   );
@@ -240,9 +267,12 @@ export function useGame(ref: GameRef | null) {
   useEffect(() => () => setPending(0), [setPending]);
 
   const displayRows: BoardRow[] =
-    phase === "playing" && played.length < MAX_GUESSES ? [...rows.slice(0, played.length), { word: current }] : rows;
+    phase === "playing" && played.length < MAX_GUESSES
+      ? [...rows.slice(0, played.length), { word: current, invalid: shake }]
+      : rows;
 
   return {
+    mode: ref?.mode ?? null,
     phase,
     rows,
     played,
@@ -256,6 +286,7 @@ export function useGame(ref: GameRef | null) {
     /** True while a guess is in flight (the seconds counter is running). */
     timing: startedAt !== null,
     justFinished,
+    celebrate,
     letterMarks: letterMarksFrom(rows),
     /** Colour points so far, worked out from the decrypted colours (the contract keeps the same total, encrypted). */
     runningScore,

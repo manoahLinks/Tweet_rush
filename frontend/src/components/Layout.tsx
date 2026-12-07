@@ -1,8 +1,9 @@
-import { CalendarDays, CircleHelp, House, Map, Trophy } from "lucide-react";
+import { CalendarDays, CircleHelp, House, Map, Trophy, Volume2, VolumeX } from "lucide-react";
 import { useState } from "react";
 import { Link, NavLink, Outlet } from "react-router-dom";
 import { formatEther } from "viem";
 import { totalPoints, useSession } from "../lib/session";
+import { setSoundEnabled, useSoundEnabled } from "../lib/sound";
 import { HowToPlay } from "./HowToPlay";
 import { WalletSheet } from "./WalletSheet";
 
@@ -17,6 +18,7 @@ export function Layout() {
   const { status, balance, stats, name, pending, toast } = useSession();
   const [walletOpen, setWalletOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const soundOn = useSoundEnabled();
 
   return (
     <div className="shell">
@@ -33,6 +35,15 @@ export function Layout() {
             ))}
           </nav>
           <div className="topbar__meta">
+            <button
+              className="icon-btn"
+              onClick={() => setSoundEnabled(!soundOn)}
+              aria-label={soundOn ? "Mute sounds" : "Turn sounds on"}
+              aria-pressed={!soundOn}
+              title={soundOn ? "Mute sounds" : "Turn sounds on"}
+            >
+              {soundOn ? <Volume2 size={20} aria-hidden="true" /> : <VolumeX size={20} aria-hidden="true" />}
+            </button>
             <button className="icon-btn" onClick={() => setHelpOpen(true)} aria-label="How to play">
               <CircleHelp size={20} aria-hidden="true" />
             </button>
