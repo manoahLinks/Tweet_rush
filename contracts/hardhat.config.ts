@@ -10,7 +10,7 @@ import { vars } from "hardhat/config";
 import "solidity-coverage";
 
 import "./tasks/accounts";
-import "./tasks/FHECounter";
+import "./tasks/TweetRush";
 
 // Run 'npx hardhat vars setup' to see the list of variables that need to be set
 
@@ -18,7 +18,20 @@ import "./tasks/FHECounter";
 const TEST_MNEMONIC = "test test test test test test test test test test test junk";
 // Only Sepolia reads the real deployer mnemonic.
 const MNEMONIC: string = vars.get("MNEMONIC", TEST_MNEMONIC);
-const INFURA_API_KEY: string = vars.get("INFURA_API_KEY", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz");
+const INFURA_API_KEY: string = vars.get("INFURA_API_KEY", "");
+const ALCHEMY_API_KEY_SEPOLIA: string = vars.get("ALCHEMY_API_KEY_SEPOLIA", "");
+const PRIVATE_KEY: string = vars.get("PRIVATE_KEY", "");
+
+// Sepolia RPC: Alchemy if set (a bare key or a full URL both work), otherwise Infura.
+const SEPOLIA_RPC_URL = ALCHEMY_API_KEY_SEPOLIA
+  ? ALCHEMY_API_KEY_SEPOLIA.startsWith("http")
+    ? ALCHEMY_API_KEY_SEPOLIA
+    : `https://eth-sepolia.g.alchemy.com/v2/${ALCHEMY_API_KEY_SEPOLIA}`
+  : `https://sepolia.infura.io/v3/${INFURA_API_KEY}`;
+// Sepolia deployer: PRIVATE_KEY if set, otherwise the MNEMONIC.
+const SEPOLIA_ACCOUNTS = PRIVATE_KEY
+  ? [PRIVATE_KEY.startsWith("0x") ? PRIVATE_KEY : `0x${PRIVATE_KEY}`]
+  : { mnemonic: MNEMONIC, path: "m/44'/60'/0'/0/", count: 10 };
 
 const config: HardhatUserConfig = {
   defaultNetwork: "hardhat",
@@ -52,13 +65,9 @@ const config: HardhatUserConfig = {
       url: "http://localhost:8545",
     },
     sepolia: {
-      accounts: {
-        mnemonic: MNEMONIC,
-        path: "m/44'/60'/0'/0/",
-        count: 10,
-      },
+      accounts: SEPOLIA_ACCOUNTS,
       chainId: 11155111,
-      url: `https://sepolia.infura.io/v3/${INFURA_API_KEY}`,
+      url: SEPOLIA_RPC_URL,
     },
   },
   paths: {
