@@ -3,6 +3,7 @@ import type { GameResult } from "../hooks/useGame";
 import { useSession } from "../lib/session";
 import { marksToEmoji, MAX_GUESSES, type Mark } from "../lib/word";
 import { Dialog } from "./Dialog";
+import { PointsLine } from "./PointsLine";
 
 export function ResultDialog({
   open,
@@ -48,23 +49,20 @@ export function ResultDialog({
             ))}
           </p>
         )}
-        {result.won ? (
-          <p className="score">
-            <strong>+{result.points}</strong>
-            <span>points</span>
-          </p>
-        ) : answer ? (
-          <div className="answer">
-            <span className="muted">The word was</span>
-            <p className="revealed-word" aria-label={`The word was ${answer}`}>
-              {answer.split("").map((c, i) => (
-                <span key={i}>{c}</span>
-              ))}
-            </p>
-          </div>
-        ) : (
-          <p className="muted">{lossText}</p>
-        )}
+        <PointsLine points={result.points} />
+        {!result.won &&
+          (answer ? (
+            <div className="answer">
+              <span className="muted">The word was</span>
+              <p className="revealed-word" aria-label={`The word was ${answer}`}>
+                {answer.split("").map((c, i) => (
+                  <span key={i}>{c}</span>
+                ))}
+              </p>
+            </div>
+          ) : (
+            <p className="muted">{lossText}</p>
+          ))}
         <div className="panel__actions">
           {primary}
           <a

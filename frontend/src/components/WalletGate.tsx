@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { FUND_AMOUNT } from "../lib/fund";
 import { useSession } from "../lib/session";
+import { NameForm } from "./NameForm";
 import { hasBrowserWallet } from "../lib/wallet";
 
 /** The wallet choice, shown wherever a page needs a player. */
@@ -75,13 +76,34 @@ function FundPanel() {
   );
 }
 
-/** Renders its children only once there is a funded player. */
+/** The last onboarding step: a public name for the leaderboard. */
+export function NamePanel() {
+  const { skipName } = useSession();
+  return (
+    <section className="panel">
+      <h2>Pick a username</h2>
+      <p>
+        It's how other players see you on the leaderboard, instead of your wallet address. Names are unique, and you
+        can change yours later.
+      </p>
+      <NameForm submitLabel="Claim username" />
+      <div className="panel__actions">
+        <button className="btn btn--quiet" onClick={skipName}>
+          Skip for now
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** Onboarding, in order: pick a wallet, fund it, pick a username. Renders its children once that's done. */
 export function WalletGate({ children }: { children: ReactNode }) {
-  const { status, funded, balance } = useSession();
-  if (status === "loading" || (status === "ready" && balance === null)) {
+  const { status, funded, balance, name, namePromptDone } = useSession();
+  if (status === "loading" || (status === "ready" && (balance === null || name === null))) {
     return <p className="page__note">Reading the contract on Sepolia.</p>;
   }
   if (status === "none") return <WalletChoice />;
   if (!funded) return <FundPanel />;
+  if (!namePromptDone) return <NamePanel />;
   return <>{children}</>;
 }

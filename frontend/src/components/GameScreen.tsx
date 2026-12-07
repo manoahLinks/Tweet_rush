@@ -57,7 +57,7 @@ export function GameScreen({
   }, [onKey]);
 
   const status = statusOverride ?? game?.status ?? "";
-  const seconds = timer ?? (game?.phase === "submitting" ? game.elapsed : undefined);
+  const seconds = timer ?? (game?.timing ? game.elapsed : undefined);
 
   return (
     <div className="game">
@@ -71,6 +71,11 @@ export function GameScreen({
           </>
         )}
       </p>
+      {!rowsOverride && typing && game.played.length > 0 && (
+        <p className="pending-points">
+          <strong>{game.pendingPoints}</strong> points this game, added to your total when it ends
+        </p>
+      )}
       {!rowsOverride && typing ? (
         <Keyboard letterMarks={game.letterMarks} onKey={game.onKey} disabled={game.phase !== "playing"} />
       ) : (

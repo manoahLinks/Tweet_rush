@@ -5,6 +5,7 @@ import { contractAddress } from "../lib/game";
 import { totalPoints, useSession } from "../lib/session";
 import { hasBrowserWallet, switchWallet } from "../lib/wallet";
 import { Dialog } from "./Dialog";
+import { NameForm } from "./NameForm";
 
 export function WalletSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { mode, address, balance, stats, fund } = useSession();
@@ -21,6 +22,10 @@ export function WalletSheet({ open, onClose }: { open: boolean; onClose: () => v
           </p>
         </section>
       )}
+      <section>
+        <h3>Username</h3>
+        {open && <NameForm />}
+      </section>
       <section>
         <h3>{mode === "metamask" ? "Playing with MetaMask" : "Playing with your game wallet"}</h3>
         <p className="muted">

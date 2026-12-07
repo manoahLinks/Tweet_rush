@@ -14,7 +14,7 @@ const NAV = [
 ];
 
 export function Layout() {
-  const { status, balance, stats, toast } = useSession();
+  const { status, balance, stats, name, pending, toast } = useSession();
   const [walletOpen, setWalletOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
 
@@ -38,7 +38,16 @@ export function Layout() {
             </button>
             {status === "ready" && (
               <button className="chip" onClick={() => setWalletOpen(true)} aria-haspopup="dialog">
-                <span className="chip__pts">{totalPoints(stats)} pts</span>
+                {name && <span className="chip__name">{name}</span>}
+                <span className="chip__pts">
+                  {totalPoints(stats)} pts
+                  {pending > 0 && (
+                    <span className="chip__pending" title="This game's points, added to your total when it ends">
+                      {" "}
+                      +{pending}
+                    </span>
+                  )}
+                </span>
                 {balance !== null && (
                   <span className="chip__bal">{Number(formatEther(balance)).toFixed(3)} ETH</span>
                 )}

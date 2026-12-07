@@ -16,21 +16,42 @@ export type GameMode = "daily" | "classic";
 export type GameRef = { mode: "daily"; day: bigint } | { mode: "classic"; id: bigint };
 
 // Fixed gas limits skip gas estimation (faster), and the draws can't be estimated at all because
-// FHE randomness doesn't work in eth_call. Measured on Sepolia: draw ~10M, guess ~2.6M.
+// FHE randomness doesn't work in eth_call. Measured on Sepolia: draw ~10M, guess ~3.4M (with scoring).
 const GAS = {
   draw: 14_000_000n,
-  guess: 4_000_000n,
+  guess: 5_000_000n,
   finish: 500_000n,
   // claim is estimated: verifying the KMS proof plus the leaderboard update costs ~0.7M+ and varies.
   claimFloor: 1_000_000n,
   revealWord: 500_000n,
 };
 
-/** Mirrors TweetRush.pointsFor: 10 x (7 - guesses) for a classic win, double for daily. */
-export function pointsFor(mode: GameMode, guesses: number): number {
-  if (guesses < 1 || guesses > MAX_GUESSES) return 0;
-  const base = (MAX_GUESSES + 1 - guesses) * 10;
-  return mode === "daily" ? base * 2 : base;
+// Scoring, mirroring TweetRush: every guess earns 2 per green and 1 per yellow; solving adds
+// 10 x (7 - guesses); daily games count double.
+export const GREEN_POINTS = 2;
+export const YELLOW_POINTS = 1;
+export const DAILY_MULTIPLIER = 2;
+
+/** Colour points for one guess. */
+export const guessPoints = (marks: Mark[]) =>
+  marks.reduce((sum, m) => sum + (m === "green" ? GREEN_POINTS : m === "yellow" ? YELLOW_POINTS : 0), 0);
+
+export function solveBonus(guesses: number): number {
+  return guesses < 1 || guesses > MAX_GUESSES ? 0 : (MAX_GUESSES + 1 - guesses) * 10;
+}
+
+export interface Points {
+  score: number; // colour points over all guesses
+  bonus: number; // solve bonus (0 if not solved)
+  multiplier: number;
+  total: number;
+}
+
+/** Mirrors TweetRush.pointsFor. */
+export function pointsFor(mode: GameMode, guesses: number, won: boolean, score: number): Points {
+  const bonus = won ? solveBonus(guesses) : 0;
+  const multiplier = mode === "daily" ? DAILY_MULTIPLIER : 1;
+  return { score, bonus, multiplier, total: (score + bonus) * multiplier };
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -124,22 +145,34 @@ export interface GameState {
   claimed: boolean;
   won: boolean;
   wonHandle: Hex;
+  /** Encrypted running colour points; public once the game is finished. */
+  scoreHandle: Hex;
+  /** Plaintext colour points, set once the result is claimed. */
+  score: number;
   /** Classic only: the answer, which the player can decrypt once the game is finished. */
   wordHandle?: Hex;
 }
 
 export async function readGame(ref: GameRef): Promise<GameState> {
   if (ref.mode === "daily") {
-    const [guessCount, finished, claimed, won, wonHandle] = await read<[number, boolean, boolean, boolean, Hex]>(
-      "getDailyGame",
-      [ref.day, player()],
-    );
-    return { guessCount: Number(guessCount), finished, claimed, won, wonHandle };
+    const [guessCount, finished, claimed, won, wonHandle, scoreHandle, score] = await read<
+      [number, boolean, boolean, boolean, Hex, Hex, number]
+    >("getDailyGame", [ref.day, player()]);
+    return { guessCount: Number(guessCount), finished, claimed, won, wonHandle, scoreHandle, score: Number(score) };
   }
-  const [guessCount, finished, claimed, won, wonHandle, wordHandle] = await read<
-    [number, boolean, boolean, boolean, Hex, Hex]
+  const [guessCount, finished, claimed, won, wonHandle, wordHandle, scoreHandle, score] = await read<
+    [number, boolean, boolean, boolean, Hex, Hex, Hex, number]
   >("getClassicGame", [player(), ref.id]);
-  return { guessCount: Number(guessCount), finished, claimed, won, wonHandle, wordHandle };
+  return {
+    guessCount: Number(guessCount),
+    finished,
+    claimed,
+    won,
+    wonHandle,
+    wordHandle,
+    scoreHandle,
+    score: Number(score),
+  };
 }
 
 const readGuess = (ref: GameRef, i: number) =>
@@ -297,8 +330,11 @@ export async function submitGuess(
 // Results
 // ---------------------------------------------------------------------------
 
-/** finish() if needed, then publicly decrypt the won flag and record it on-chain with the KMS proof. */
-export async function settle(ref: GameRef): Promise<{ won: boolean; points: number }> {
+/**
+ * finish() if needed, then publicly decrypt the won flag and the colour score, and record both on-chain with the
+ * KMS proof. The handles go in the order the contract checks them: [won, score].
+ */
+export async function settle(ref: GameRef): Promise<{ won: boolean; points: Points }> {
   let game = await readGame(ref);
   if (!game.claimed) {
     if (!game.finished) {
@@ -308,17 +344,18 @@ export async function settle(ref: GameRef): Promise<{ won: boolean; points: numb
     const result = await retry(async () => {
       if (!game.finished || game.wonHandle === ZERO_HANDLE) game = await readGame(ref); // lagging node
       if (!game.finished) throw new Error("finish not on this node yet");
-      return sdk().decryption.decryptPublicValues([game.wonHandle]);
+      return sdk().decryption.decryptPublicValues([game.wonHandle, game.scoreHandle]);
     });
     const won = Boolean(result.clearValues[game.wonHandle]);
+    const score = Number(result.clearValues[game.scoreHandle]);
     const [fn, args] =
       ref.mode === "daily"
-        ? (["claimDaily", [ref.day, player(), won, result.decryptionProof]] as const)
-        : (["claimClassic", [player(), ref.id, won, result.decryptionProof]] as const);
+        ? (["claimDaily", [ref.day, player(), won, score, result.decryptionProof]] as const)
+        : (["claimClassic", [player(), ref.id, won, score, result.decryptionProof]] as const);
     await send(fn, args, await estimate(fn, args, GAS.claimFloor));
-    game = { ...game, claimed: true, won };
+    game = { ...game, claimed: true, won, score };
   }
-  return { won: game.won, points: game.won ? pointsFor(ref.mode, game.guessCount) : 0 };
+  return { won: game.won, points: pointsFor(ref.mode, game.guessCount, game.won, game.score) };
 }
 
 /** Yesterday's answer: reveal it if nobody has yet, then publicly decrypt it. */

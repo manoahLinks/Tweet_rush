@@ -30,8 +30,8 @@ export function HowToPlay({ open, onClose }: { open: boolean; onClose: () => voi
       <section>
         <h3>Points</h3>
         <p>
-          A win in n guesses scores 10 × (7 − n) points: 60 for one guess, 10 for six. Daily wins count double. A loss
-          scores nothing.
+          Every guess scores: 2 points for each green and 1 for each yellow. Grey scores nothing. Solve the word and you
+          also get a bonus of 10 × (7 − n) for n guesses, so 60 for one guess and 10 for six. Daily points count double.
         </p>
       </section>
       <section>

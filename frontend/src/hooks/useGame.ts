@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { BoardRow } from "../components/Board";
 import {
   encryptGuess,
+  guessPoints,
   pointsFor,
   readBoard,
   readClassicAnswer,
@@ -12,6 +13,7 @@ import {
   type GameRef,
   type GameState,
   type GuessStep,
+  type Points,
 } from "../lib/game";
 import { useSession } from "../lib/session";
 import type { WalletMode } from "../lib/wallet";
@@ -37,8 +39,8 @@ export type GamePhase = "loading" | "playing" | "submitting" | "settling" | "ove
 
 export interface GameResult {
   won: boolean;
-  points: number;
   guesses: number;
+  points: Points;
 }
 
 const refKey = (r: GameRef | null) => (r ? `${r.mode}:${r.mode === "daily" ? r.day : r.id}` : "");
@@ -57,7 +59,7 @@ export function letterMarksFrom(rows: BoardRow[]): Record<string, Mark> {
 
 /** The whole play loop for one game: restore the board, guess, settle the result, show the answer. */
 export function useGame(ref: GameRef | null) {
-  const { mode, flash, refresh } = useSession();
+  const { mode, flash, refresh, setPending } = useSession();
   const [phase, setPhase] = useState<GamePhase>("loading");
   const [rows, setRows] = useState<BoardRow[]>([]);
   const [current, setCurrent] = useState("");
@@ -77,8 +79,8 @@ export function useGame(ref: GameRef | null) {
 
   const played = rows.filter((r) => r.marks);
 
-  const showOver = useCallback(async (r: GameRef, g: GameState, won: boolean) => {
-    setResult({ won, points: won ? pointsFor(r.mode, g.guessCount) : 0, guesses: g.guessCount });
+  const showOver = useCallback(async (r: GameRef, g: GameState, won: boolean, points: Points) => {
+    setResult({ won, guesses: g.guessCount, points });
     setPhase("over");
     setStatus("");
     if (r.mode === "classic" && g.wordHandle && !won) {
@@ -102,7 +104,7 @@ export function useGame(ref: GameRef | null) {
         const res = await settle(r);
         const g = await readGame(r);
         void refresh();
-        await showOver(r, { ...g, guessCount: g.guessCount || MAX_GUESSES }, res.won);
+        await showOver(r, { ...g, guessCount: g.guessCount || MAX_GUESSES }, res.won, res.points);
         setJustFinished(true);
       } catch (e) {
         setError(`Couldn't record your result: ${e instanceof Error ? e.message : String(e)}`);
@@ -132,7 +134,7 @@ export function useGame(ref: GameRef | null) {
       }
       if (g.finished || g.guessCount >= MAX_GUESSES) {
         if (!g.claimed) void doSettle(r);
-        else await showOver(r, g, g.won);
+        else await showOver(r, g, g.won, pointsFor(r.mode, g.guessCount, g.won, g.score));
         return;
       }
       setStatus("");
@@ -175,11 +177,14 @@ export function useGame(ref: GameRef | null) {
       setRows((rs) => [...rs.slice(0, index), { word, marks, fresh: true }]);
       setStartedAt(null);
       void refresh();
+      const earned = guessPoints(marks);
+      const soFar = [...played.map((p) => p.marks!), marks].reduce((sum, m) => sum + guessPoints(m), 0);
+      const tally = `+${earned} ${earned === 1 ? "point" : "points"}, ${soFar} this game`;
       if (isWin(marks) || index + 1 >= MAX_GUESSES) {
-        setStatus(isWin(marks) ? "Solved" : "Out of guesses");
+        setStatus(isWin(marks) ? `Solved. ${tally}` : `Out of guesses. ${tally}`);
         setTimeout(() => void doSettle(r), 1200);
       } else {
-        setStatus("");
+        setStatus(tally);
         setPhase("playing");
       }
     } catch (e) {
@@ -191,7 +196,7 @@ export function useGame(ref: GameRef | null) {
       flash(`Guess not sent: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`);
       void refresh();
     }
-  }, [current, doSettle, flash, mode, played.length, refresh]);
+  }, [current, doSettle, flash, mode, played, refresh]);
 
   const onKey = useCallback(
     (k: string) => {
@@ -223,6 +228,17 @@ export function useGame(ref: GameRef | null) {
     return () => clearInterval(id);
   }, [startedAt]);
 
+  const runningScore = played.reduce((sum, r) => sum + guessPoints(r.marks!), 0);
+  /** This game's points so far, with the daily double: shown at once, recorded on-chain when the game ends. */
+  const pendingPoints =
+    ref && result === null ? pointsFor(ref.mode, played.length, false, runningScore).total : 0;
+
+  // Show the points in the header straight away. Once the result is recorded they're part of the total.
+  useEffect(() => {
+    setPending(pendingPoints);
+  }, [pendingPoints, setPending]);
+  useEffect(() => () => setPending(0), [setPending]);
+
   const displayRows: BoardRow[] =
     phase === "playing" && played.length < MAX_GUESSES ? [...rows.slice(0, played.length), { word: current }] : rows;
 
@@ -237,8 +253,13 @@ export function useGame(ref: GameRef | null) {
     answer,
     lastTx,
     elapsed,
+    /** True while a guess is in flight (the seconds counter is running). */
+    timing: startedAt !== null,
     justFinished,
     letterMarks: letterMarksFrom(rows),
+    /** Colour points so far, worked out from the decrypted colours (the contract keeps the same total, encrypted). */
+    runningScore,
+    pendingPoints,
     onKey,
     reload: load,
   };

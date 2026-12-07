@@ -1,7 +1,9 @@
 import { CalendarDays, Map, Trophy } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { Dialog } from "../components/Dialog";
 import { HowToPlay } from "../components/HowToPlay";
+import { NameForm } from "../components/NameForm";
 import { WalletChoice } from "../components/WalletGate";
 import { LAUNCH_DAY } from "../lib/config";
 import {
@@ -26,8 +28,9 @@ const PREVIEW = [
 ] as const;
 
 export function HomePage() {
-  const { status, address, stats } = useSession();
+  const { status, address, stats, name } = useSession();
   const [helpOpen, setHelpOpen] = useState(false);
+  const [nameOpen, setNameOpen] = useState(false);
   const [day, setDay] = useState<bigint | null>(null);
   const [dayReady, setDayReady] = useState<boolean | null>(null);
   const [daily, setDaily] = useState<GameState | null>(null);
@@ -60,8 +63,8 @@ export function HomePage() {
       ? "Not played yet. Same word for everyone."
       : daily.claimed
         ? daily.won
-          ? `Solved in ${daily.guessCount}, +${pointsFor("daily", daily.guessCount)} points.`
-          : "Out of guesses today."
+          ? `Solved in ${daily.guessCount}, +${pointsFor("daily", daily.guessCount, true, daily.score).total} points.`
+          : `Out of guesses, +${pointsFor("daily", daily.guessCount, false, daily.score).total} points.`
         : `In progress, ${daily.guessCount} of ${MAX_GUESSES} guesses.`;
   const dailyCta = daily?.claimed ? "See today's board" : daily && daily.guessCount > 0 ? "Continue" : "Play daily";
 
@@ -90,13 +93,18 @@ export function HomePage() {
         {status === "none" && <WalletChoice />}
         {status === "ready" && (
           <div className="profile">
+            <p className="profile__name">
+              {name === null ? "…" : name || shortAddress(address)}
+              {name !== null && (
+                <button className="btn btn--quiet btn--small" onClick={() => setNameOpen(true)}>
+                  {name ? "Change username" : "Pick a username"}
+                </button>
+              )}
+            </p>
             <p className="profile__pts">
               <strong>{totalPoints(stats)}</strong> points
             </p>
-            <p className="muted small">
-              {shortAddress(address)}
-              {rank && `. Ranked ${rank.place} of ${rank.of}.`}
-            </p>
+            {rank && <p className="muted small">Ranked {rank.place} of {rank.of}.</p>}
           </div>
         )}
       </section>
@@ -106,7 +114,7 @@ export function HomePage() {
           <h2>
             <CalendarDays size={22} aria-hidden="true" /> {dailyLabel}
           </h2>
-          <p className="card__note">Wins score double</p>
+          <p className="card__note">Points count double</p>
           <div className="preview" aria-hidden="true">
             {PREVIEW.map((t, i) => (
               <span key={i} className={`tile tile--${t.mark}`}>
@@ -138,7 +146,7 @@ export function HomePage() {
               <Trophy size={22} aria-hidden="true" /> Leaderboard
             </h2>
             <p className="card__big">{rank ? rank.place : "–"}</p>
-            <p className="card__line">{rank ? `your rank of ${rank.of} players` : "Daily and classic points combined."}</p>
+            <p className="card__line">{rank ? `your rank of ${rank.of} players` : "Points from every green and yellow."}</p>
             <Link className="btn btn--wide" to="/leaderboard">
               See rankings
             </Link>
@@ -147,6 +155,12 @@ export function HomePage() {
       </section>
 
       <HowToPlay open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <Dialog open={nameOpen} onClose={() => setNameOpen(false)} title={name ? "Change username" : "Pick a username"}>
+        <section>
+          <p className="muted">Other players see this on the leaderboard instead of your wallet address.</p>
+          {nameOpen && <NameForm onDone={() => setNameOpen(false)} />}
+        </section>
+      </Dialog>
     </div>
   );
 }

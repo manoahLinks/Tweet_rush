@@ -14,12 +14,12 @@ import { WordList } from "./WordList.sol";
 ///            unlocks once the current one is finished. The player may decrypt a classic answer once that
 ///            game is finished. Classic words come from a separate pool, so they say nothing about the daily.
 ///
-/// Per game: guess() up to 6x, finish() (automatic after the 6th guess) makes the encrypted "won" flag
-/// publicly decryptable, then claim() records the KMS-verified result, awards points and updates the
-/// leaderboard stats.
+/// Per game: guess() up to 6x, finish() (automatic after the 6th guess) makes the encrypted "won" flag and
+/// the encrypted score publicly decryptable, then claim() records the KMS-verified result, awards points and
+/// updates the leaderboard stats.
 ///
-/// Points for a win in n guesses: 10 * (7 - n) in classic (60 .. 10), double that in daily (120 .. 20).
-/// A loss scores 0 but still counts as played.
+/// Points: every guess earns 2 per green and 1 per yellow (grey earns nothing), added up under encryption as
+/// the game goes. Solving adds a bonus of 10 * (7 - n) for n guesses. Daily games count double.
 ///
 /// Encoding: letters a=0..z=25, 5 bits each; letter i of a word sits at bits [5i, 5i+4] of a uint32.
 /// Feedback (euint16): bit i = letter i is green; bit 5+i = letter i is yellow.
@@ -27,7 +27,9 @@ import { WordList } from "./WordList.sol";
 contract TweetRush is ZamaEthereumConfig {
     uint8 public constant MAX_GUESSES = 6;
     uint8 private constant POOL_BITS = 8; // WordList.COUNT == 2 ** POOL_BITS
-    uint32 public constant CLASSIC_POINTS_PER_SPARE_GUESS = 10;
+    uint16 public constant GREEN_POINTS = 2;
+    uint16 public constant YELLOW_POINTS = 1;
+    uint32 public constant SOLVE_BONUS_PER_SPARE_GUESS = 10;
     uint32 public constant DAILY_MULTIPLIER = 2;
 
     /// @notice Length of one game day in seconds (86400 in production; shorter for tests and demos).
@@ -51,6 +53,8 @@ contract TweetRush is ZamaEthereumConfig {
         bool claimed; // result verified on-chain
         bool won; // plaintext result, only meaningful once claimed
         ebool encWon; // OR of "guess == word" over all guesses
+        euint16 encScore; // running total of green/yellow points over all guesses
+        uint16 score; // plaintext green/yellow points, only meaningful once claimed
         euint32[MAX_GUESSES] guesses; // encrypted guesses, decryptable by the player (for reloads)
         euint16[MAX_GUESSES] feedback; // encrypted feedback, decryptable by the player
     }
@@ -84,7 +88,15 @@ contract TweetRush is ZamaEthereumConfig {
     event ClassicStarted(address indexed player, uint256 indexed id);
     event Guessed(Mode indexed mode, address indexed player, uint256 id, uint8 guessNumber, bytes32 feedbackHandle);
     event Finished(Mode indexed mode, address indexed player, uint256 id, uint8 guessCount, bytes32 wonHandle);
-    event Claimed(Mode indexed mode, address indexed player, uint256 id, bool won, uint8 guessCount, uint32 points);
+    event Claimed(
+        Mode indexed mode,
+        address indexed player,
+        uint256 id,
+        bool won,
+        uint8 guessCount,
+        uint16 score,
+        uint32 points
+    );
     event WordRevealed(uint256 indexed day, bytes32 wordHandle);
 
     error DayAlreadyStarted();
@@ -193,18 +205,18 @@ contract TweetRush is ZamaEthereumConfig {
 
     /// @notice Record a finished daily game, verified against the KMS decryption proof.
     /// @dev Anyone can submit it (e.g. a relayer bot); the result is bound to `player` by the proof.
-    function claimDaily(uint256 day, address player, bool won, bytes calldata decryptionProof) external {
+    function claimDaily(uint256 day, address player, bool won, uint16 score, bytes calldata decryptionProof) external {
         Game storage g = _dailyGames[day][player];
-        _verify(g, won, decryptionProof);
-        uint32 points = won ? pointsFor(Mode.Daily, g.guessCount) : 0;
+        _verify(g, won, score, decryptionProof);
+        uint32 points = pointsFor(Mode.Daily, g.guessCount, won, score);
         Stats storage s = _listedStats(player);
         s.dailyPlayed += 1;
+        s.dailyPoints += points;
         if (won) {
             s.dailyWins += 1;
-            s.dailyPoints += points;
             _winners[day].push(player);
         }
-        emit Claimed(Mode.Daily, player, day, won, g.guessCount, points);
+        emit Claimed(Mode.Daily, player, day, won, g.guessCount, score, points);
     }
 
     // ---------------------------------------------------------------------
@@ -237,17 +249,21 @@ contract TweetRush is ZamaEthereumConfig {
     }
 
     /// @notice Record a finished classic game, verified against the KMS decryption proof.
-    function claimClassic(address player, uint256 id, bool won, bytes calldata decryptionProof) external {
+    function claimClassic(
+        address player,
+        uint256 id,
+        bool won,
+        uint16 score,
+        bytes calldata decryptionProof
+    ) external {
         Game storage g = _classicGames[player][id];
-        _verify(g, won, decryptionProof);
-        uint32 points = won ? pointsFor(Mode.Classic, g.guessCount) : 0;
+        _verify(g, won, score, decryptionProof);
+        uint32 points = pointsFor(Mode.Classic, g.guessCount, won, score);
         Stats storage s = _listedStats(player);
         s.classicPlayed += 1;
-        if (won) {
-            s.classicWins += 1;
-            s.classicPoints += points;
-        }
-        emit Claimed(Mode.Classic, player, id, won, g.guessCount, points);
+        s.classicPoints += points;
+        if (won) s.classicWins += 1;
+        emit Claimed(Mode.Classic, player, id, won, g.guessCount, score, points);
     }
 
     function _currentClassic(address player) private view returns (uint256) {
@@ -280,18 +296,17 @@ contract TweetRush is ZamaEthereumConfig {
         euint32 guessWord = FHE.fromExternal(encGuess, inputProof);
 
         euint16 fb = FHE.asEuint16(0);
+        euint16 guessPoints = FHE.asEuint16(0);
         for (uint8 pos = 0; pos < 5; pos++) {
-            euint8 letter = FHE.asEuint8(FHE.and(FHE.shr(guessWord, pos * 5), uint32(31)));
-            ebool green = FHE.eq(letter, p.letters[pos]);
-            // letter's bit in the word's letter set (letters 26..31 always miss: those bits are 0)
-            ebool present = FHE.ne(FHE.and(FHE.shr(p.letterMask, letter), uint32(1)), uint32(0));
-            ebool yellow = FHE.and(present, FHE.not(green));
+            (ebool green, ebool yellow) = _markLetter(p, guessWord, pos);
             fb = FHE.or(fb, FHE.shl(FHE.asEuint16(green), pos));
             fb = FHE.or(fb, FHE.shl(FHE.asEuint16(yellow), pos + 5));
+            guessPoints = FHE.add(guessPoints, _letterPoints(green, yellow));
         }
 
         ebool hit = FHE.eq(guessWord, p.word);
         g.encWon = g.guessCount == 0 ? hit : FHE.or(g.encWon, hit);
+        g.encScore = g.guessCount == 0 ? guessPoints : FHE.add(g.encScore, guessPoints);
 
         uint8 n = g.guessCount;
         g.guesses[n] = guessWord;
@@ -300,12 +315,37 @@ contract TweetRush is ZamaEthereumConfig {
 
         FHE.allowThis(g.encWon);
         FHE.allow(g.encWon, msg.sender);
+        FHE.allowThis(g.encScore);
+        FHE.allow(g.encScore, msg.sender);
         FHE.allowThis(guessWord);
         FHE.allow(guessWord, msg.sender);
         FHE.allowThis(fb);
         FHE.allow(fb, msg.sender);
 
         emit Guessed(mode, msg.sender, id, n + 1, FHE.toBytes32(fb));
+    }
+
+    /// @dev Green: the guess has the word's letter at `pos`. Yellow: the letter is elsewhere in the word.
+    function _markLetter(
+        Puzzle storage p,
+        euint32 guessWord,
+        uint8 pos
+    ) private returns (ebool green, ebool yellow) {
+        euint8 letter = FHE.asEuint8(FHE.and(FHE.shr(guessWord, pos * 5), uint32(31)));
+        green = FHE.eq(letter, p.letters[pos]);
+        // letter's bit in the word's letter set (letters 26..31 always miss: those bits are 0)
+        ebool present = FHE.ne(FHE.and(FHE.shr(p.letterMask, letter), uint32(1)), uint32(0));
+        yellow = FHE.and(present, FHE.not(green));
+    }
+
+    /// @dev GREEN_POINTS for green, YELLOW_POINTS for yellow, 0 for grey (green and yellow never both hold).
+    function _letterPoints(ebool green, ebool yellow) private returns (euint16) {
+        return
+            FHE.select(
+                green,
+                FHE.asEuint16(GREEN_POINTS),
+                FHE.select(yellow, FHE.asEuint16(YELLOW_POINTS), FHE.asEuint16(0))
+            );
     }
 
     function _checkFinishable(Game storage g) private view {
@@ -316,17 +356,21 @@ contract TweetRush is ZamaEthereumConfig {
     function _finish(Game storage g, Mode mode, uint256 id) private {
         g.finished = true;
         FHE.makePubliclyDecryptable(g.encWon);
+        FHE.makePubliclyDecryptable(g.encScore);
         emit Finished(mode, msg.sender, id, g.guessCount, FHE.toBytes32(g.encWon));
     }
 
-    function _verify(Game storage g, bool won, bytes calldata decryptionProof) private {
+    /// @dev The proof covers [encWon, encScore] in that order; the client must decrypt them in the same order.
+    function _verify(Game storage g, bool won, uint16 score, bytes calldata decryptionProof) private {
         if (!g.finished) revert GameNotFinished();
         if (g.claimed) revert AlreadyClaimed();
-        bytes32[] memory cts = new bytes32[](1);
+        bytes32[] memory cts = new bytes32[](2);
         cts[0] = FHE.toBytes32(g.encWon);
-        FHE.checkSignatures(cts, abi.encode(won), decryptionProof);
+        cts[1] = FHE.toBytes32(g.encScore);
+        FHE.checkSignatures(cts, abi.encode(won, score), decryptionProof);
         g.claimed = true;
         g.won = won;
+        g.score = score;
     }
 
     function _listedStats(address player) private returns (Stats storage) {
@@ -337,11 +381,16 @@ contract TweetRush is ZamaEthereumConfig {
         return _stats[player];
     }
 
-    /// @notice Points for a win in `guesses` guesses.
-    function pointsFor(Mode mode, uint8 guesses) public pure returns (uint32) {
+    /// @notice Bonus for solving in `guesses` guesses: 10 * (7 - guesses), before the daily multiplier.
+    function solveBonus(uint8 guesses) public pure returns (uint32) {
         if (guesses == 0 || guesses > MAX_GUESSES) return 0;
-        uint32 base = uint32(MAX_GUESSES + 1 - guesses) * CLASSIC_POINTS_PER_SPARE_GUESS;
-        return mode == Mode.Daily ? base * DAILY_MULTIPLIER : base;
+        return uint32(MAX_GUESSES + 1 - guesses) * SOLVE_BONUS_PER_SPARE_GUESS;
+    }
+
+    /// @notice Points for a finished game: green/yellow points plus the solve bonus, doubled for daily.
+    function pointsFor(Mode mode, uint8 guesses, bool won, uint16 score) public pure returns (uint32) {
+        uint32 total = uint32(score) + (won ? solveBonus(guesses) : 0);
+        return mode == Mode.Daily ? total * DAILY_MULTIPLIER : total;
     }
 
     // ---------------------------------------------------------------------
@@ -355,9 +404,19 @@ contract TweetRush is ZamaEthereumConfig {
     function getDailyGame(
         uint256 day,
         address player
-    ) external view returns (uint8 guessCount, bool finished, bool claimed, bool won, ebool encWon) {
+    )
+        external
+        view
+        returns (uint8 guessCount, bool finished, bool claimed, bool won, ebool encWon, euint16 encScore, uint16 score)
+    {
         Game storage g = _dailyGames[day][player];
-        return (g.guessCount, g.finished, g.claimed, g.won, g.encWon);
+        guessCount = g.guessCount;
+        finished = g.finished;
+        claimed = g.claimed;
+        won = g.won;
+        encWon = g.encWon;
+        encScore = g.encScore;
+        score = g.score;
     }
 
     function getDailyGuess(
@@ -381,10 +440,26 @@ contract TweetRush is ZamaEthereumConfig {
     )
         external
         view
-        returns (uint8 guessCount, bool finished, bool claimed, bool won, ebool encWon, euint32 word)
+        returns (
+            uint8 guessCount,
+            bool finished,
+            bool claimed,
+            bool won,
+            ebool encWon,
+            euint32 word,
+            euint16 encScore,
+            uint16 score
+        )
     {
         Game storage g = _classicGames[player][id];
-        return (g.guessCount, g.finished, g.claimed, g.won, g.encWon, _classic[player][id].word);
+        guessCount = g.guessCount;
+        finished = g.finished;
+        claimed = g.claimed;
+        won = g.won;
+        encWon = g.encWon;
+        word = _classic[player][id].word;
+        encScore = g.encScore;
+        score = g.score;
     }
 
     function getClassicGuess(

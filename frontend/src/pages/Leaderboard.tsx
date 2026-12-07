@@ -13,6 +13,7 @@ import {
   type Standing,
   type Winner,
 } from "../lib/game";
+import { readNames } from "../lib/names";
 import { shortAddress, useSession } from "../lib/session";
 
 type Tab = "today" | "total" | "daily" | "classic";
@@ -34,7 +35,7 @@ const detail = (s: Standing, tab: Tab) =>
       : `${s.dailyPoints} daily, ${s.classicPoints} classic`;
 
 export function LeaderboardPage() {
-  const { status, address } = useSession();
+  const { status, address, name: myName } = useSession();
   const me = address.toLowerCase();
   const [tab, setTab] = useState<Tab>("today");
   const [day, setDay] = useState<bigint | null>(null);
@@ -42,6 +43,7 @@ export function LeaderboardPage() {
   const [today, setToday] = useState<DayState | null>(null);
   const [winners, setWinners] = useState<Winner[] | null>(null);
   const [standings, setStandings] = useState<Standing[] | null>(null);
+  const [names, setNames] = useState<Record<string, string>>({});
   const [yesterday, setYesterday] = useState<{ state: DayState; word?: string } | null>(null);
   const [revealing, setRevealing] = useState(false);
   const [revealError, setRevealError] = useState<string | null>(null);
@@ -53,8 +55,12 @@ export function LeaderboardPage() {
       setDay(d);
       setDayLength(len);
       void readDay(d).then(setToday);
+      // Everyone who has ever claimed a result is in the standings, so their names cover today's winners too.
       void readWinners(d).then(setWinners);
-      void readStandings().then(setStandings);
+      void readStandings().then(async (all) => {
+        setStandings(all);
+        setNames(await readNames(all.map((s) => s.player)));
+      });
       const state = await readDay(d - 1n);
       setYesterday({ state });
       if (state.revealed && status === "ready") {
@@ -82,7 +88,16 @@ export function LeaderboardPage() {
   };
 
   const ranked = (standings ?? []).filter((s) => played(s, tab) > 0).sort((a, b) => score(b, tab) - score(a, tab));
-  const who = (p: string) => (p.toLowerCase() === me ? "You" : shortAddress(p));
+  const who = (p: string) => {
+    const mine = p.toLowerCase() === me;
+    const label = (mine ? myName : null) || names[p.toLowerCase()] || shortAddress(p);
+    return (
+      <>
+        {label}
+        {mine && <em className="you-tag">you</em>}
+      </>
+    );
+  };
 
   return (
     <>
@@ -141,7 +156,7 @@ export function LeaderboardPage() {
         <p className="muted small">
           {tab === "today"
             ? `Fewer guesses ranks higher. Next daily word in ${countdown}.`
-            : "A win in n guesses scores 10 × (7 − n) points: 60 for one guess, 10 for six. Daily wins count double."}
+            : "2 points per green and 1 per yellow on every guess, plus a solve bonus of 10 × (7 − n). Daily counts double."}
         </p>
 
         <section className="yesterday">
