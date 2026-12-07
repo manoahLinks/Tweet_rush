@@ -76,10 +76,10 @@ export function HomePage() {
   return (
     <div className="home">
       <section className="hero">
-        <p className="hero__mark" aria-hidden="true">
-          Tweet<span>/</span>Rush
-        </p>
-        <h1 className="hero__line">Wordle where nobody can peek at the word. Not even us.</h1>
+        <h1 className="hero__title">
+          Nobody can peek at the word<span aria-hidden="true">.</span>
+        </h1>
+        <p className="hero__line">Not other players, not block explorers, not even us.</p>
         <p className="hero__sub">
           Every secret word is drawn and checked under fully homomorphic encryption on Sepolia. Your guesses stay
           encrypted, and only you can read your colours.
@@ -94,7 +94,7 @@ export function HomePage() {
         {status === "ready" && (
           <div className="profile">
             <p className="profile__name">
-              {name === null ? "…" : name || shortAddress(address)}
+              {name === null ? <span className="skeleton skeleton--text" /> : name || shortAddress(address)}
               {name !== null && (
                 <button className="btn btn--quiet btn--small" onClick={() => setNameOpen(true)}>
                   {name ? "Change username" : "Pick a username"}
@@ -102,7 +102,7 @@ export function HomePage() {
               )}
             </p>
             <p className="profile__pts">
-              <strong>{totalPoints(stats)}</strong> points
+              {stats === null ? <span className="skeleton skeleton--num" /> : <strong>{totalPoints(stats)}</strong>} points
             </p>
             {rank && <p className="muted small">Ranked {rank.place} of {rank.of}.</p>}
           </div>
@@ -117,7 +117,7 @@ export function HomePage() {
           <p className="card__note">Points count double</p>
           <div className="preview" aria-hidden="true">
             {PREVIEW.map((t, i) => (
-              <span key={i} className={`tile tile--${t.mark}`}>
+              <span key={i} className={`tile tile--${t.mark} tile--flip`} style={{ animationDelay: `${300 + i * 140}ms` }}>
                 {t.ch}
               </span>
             ))}
@@ -133,7 +133,9 @@ export function HomePage() {
             <h2>
               <Map size={22} aria-hidden="true" /> Classic
             </h2>
-            <p className="card__big">{levels ? levels.length : "–"}</p>
+            <p className="card__big">
+              {levels ? levels.length : status === "ready" ? <span className="skeleton skeleton--num" /> : "–"}
+            </p>
             <p className="card__line">
               {levels?.length ? `levels played, ${solved} solved` : "A run of levels, each with its own word."}
             </p>
@@ -145,7 +147,7 @@ export function HomePage() {
             <h2>
               <Trophy size={22} aria-hidden="true" /> Leaderboard
             </h2>
-            <p className="card__big">{rank ? rank.place : "–"}</p>
+            <p className="card__big">{rank ? `#${rank.place}` : "–"}</p>
             <p className="card__line">{rank ? `your rank of ${rank.of} players` : "Points from every green and yellow."}</p>
             <Link className="btn btn--wide" to="/leaderboard">
               See rankings

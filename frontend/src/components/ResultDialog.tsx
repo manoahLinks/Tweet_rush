@@ -3,7 +3,7 @@ import type { GameResult } from "../hooks/useGame";
 import { useSession } from "../lib/session";
 import { marksToEmoji, MAX_GUESSES, type Mark } from "../lib/word";
 import { Dialog } from "./Dialog";
-import { PointsLine } from "./PointsLine";
+import { ScoreTally } from "./ScoreTally";
 
 export function ResultDialog({
   open,
@@ -49,7 +49,7 @@ export function ResultDialog({
             ))}
           </p>
         )}
-        <PointsLine points={result.points} />
+        {open && <ScoreTally points={result.points} guesses={result.guesses} animate />}
         {!result.won &&
           (answer ? (
             <div className="answer">

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { GameScreen, PageHead } from "../components/GameScreen";
-import { PointsLine } from "../components/PointsLine";
+import { ScoreTally } from "../components/ScoreTally";
 import { ResultDialog } from "../components/ResultDialog";
 import { WalletGate } from "../components/WalletGate";
 import { DRAWING_ROWS, useDraw } from "../hooks/useDraw";
@@ -68,7 +68,7 @@ function ClassicLevel() {
     below = (
       <section className="panel">
         <h2>{game.result.won ? `Solved in ${game.result.guesses}` : "Out of guesses"}</h2>
-        <PointsLine points={game.result.points} />
+        <ScoreTally points={game.result.points} guesses={game.result.guesses} />
         {!game.result.won && game.answer && <p className="muted">The word was {game.answer.toUpperCase()}.</p>}
         <div className="panel__actions">
           {isLatest ? (
